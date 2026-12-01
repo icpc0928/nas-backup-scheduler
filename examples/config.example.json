@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "notifyAlways": false,
+  "telegram": { "token": "", "chatId": "" },
+  "jobs": [
+    {
+      "id": "photos",
+      "name": "D 槽照片",
+      "enabled": true,
+      "sources": ["D:\\Photos", "D:\\Videos\\Family"],
+      "dest": "\\\\nas\\Backup\\MyPC",
+      "freq": "weekly",
+      "startDate": "2026-01-05",
+      "monthDay": 1,
+      "everyDays": 7,
+      "days": [],
+      "time": "01:00",
+      "threads": 8,
+      "excludeDirs": ["node_modules"],
+      "shutdownAfter": false,
+      "startWhenAvailable": true
+    }
+  ]
+}

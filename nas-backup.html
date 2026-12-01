@@ -1,0 +1,1172 @@
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>NAS 備份排程</title>
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<style>
+/* 版面：左欄任務清單 + 右欄單一任務編輯器；窄螢幕時上下堆疊 */
+:root{
+  --bg:#f5f5f7; --panel:#ffffff; --sunk:#ebebef; --line:#d6d6dc;
+  --fg:#1d1d22; --muted:#63636e; --accent:#3d5cb8; --accent-fg:#ffffff; --accent-soft:#e1e7f8;
+  --ok:#1f7a45; --ok-soft:#dff2e6; --warn:#8a5a00; --warn-soft:#f8ecd2; --bad:#b3261e; --bad-soft:#fbe0de;
+  --sans:"Segoe UI","Microsoft JhengHei UI","Microsoft JhengHei","PingFang TC",system-ui,sans-serif;
+  --mono:"Cascadia Mono",Consolas,"Microsoft JhengHei UI",monospace;
+  --r:8px;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#1b1b1e; --panel:#242428; --sunk:#151517; --line:#37373d;
+  --fg:#ececf0; --muted:#a0a0ab; --accent:#8fa8e0; --accent-fg:#121826; --accent-soft:#2c3350;
+  --ok:#7fc79a; --ok-soft:#20362a; --warn:#e0b36a; --warn-soft:#3a3020; --bad:#f08c84; --bad-soft:#40221f;
+  color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#1b1b1e; --panel:#242428; --sunk:#151517; --line:#37373d;
+  --fg:#ececf0; --muted:#a0a0ab; --accent:#8fa8e0; --accent-fg:#121826; --accent-soft:#2c3350;
+  --ok:#7fc79a; --ok-soft:#20362a; --warn:#e0b36a; --warn-soft:#3a3020; --bad:#f08c84; --bad-soft:#40221f;
+  color-scheme:dark }
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px;line-height:1.5}
+*{box-sizing:border-box}
+button,input,textarea{font:inherit;color:inherit}
+.app{display:grid;grid-template-columns:290px minmax(0,1fr);height:100%}
+aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;
+  padding-block:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:16px;gap:12px}
+aside h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.01em}
+aside .sub{color:var(--muted);font-size:12px;margin:0}
+.jobs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;overflow:auto;flex:1;min-height:0}
+.job{width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:var(--r);padding:9px 10px;cursor:pointer;display:flex;flex-direction:column;gap:3px}
+.job:hover{background:var(--sunk)}
+.job[aria-current="true"]{background:var(--accent-soft);border-color:var(--accent)}
+.job .nm{font-weight:600;display:flex;gap:8px;align-items:center;justify-content:space-between}
+.job .nm span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.job .when{color:var(--muted);font-size:12px}
+.pill{font-size:11px;padding:1px 8px;border-radius:99px;white-space:nowrap;background:var(--sunk);color:var(--muted);font-weight:600}
+.pill.ok{background:var(--ok-soft);color:var(--ok)} .pill.bad{background:var(--bad-soft);color:var(--bad)}
+.pill.run{background:var(--accent);color:var(--accent-fg)} .pill.warn{background:var(--warn-soft);color:var(--warn)}
+main{overflow:auto;min-width:0;padding-block:20px;padding-right:max(20px,env(safe-area-inset-right,0px));padding-left:20px}
+.wrap{max-width:860px;display:flex;flex-direction:column;gap:14px}
+.banner{border-radius:var(--r);padding:10px 14px;background:var(--warn-soft);color:var(--warn);display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.banner.info{background:var(--accent-soft);color:var(--fg)}
+.head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.head input.name{flex:1;min-width:200px;font-size:19px;font-weight:650;border:1px solid transparent;background:transparent;padding:4px 8px;border-radius:6px}
+.head input.name:hover,.head input.name:focus{border-color:var(--line);background:var(--panel)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+section h2{font-size:13px;margin:0;color:var(--muted);font-weight:650;letter-spacing:.04em}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.grow{flex:1;min-width:0}
+*{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.pick{display:inline-flex;align-items:center;gap:12px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 11px;cursor:pointer;font-variant-numeric:tabular-nums}
+.pick::after{content:"";width:6px;height:6px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:translateY(-2px) rotate(45deg)}
+.pick:hover,.pick[aria-expanded="true"]{border-color:var(--accent)}
+#pop{position:fixed;z-index:25;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px;box-shadow:0 12px 32px rgba(0,0,0,.32)}
+#pop button{border:0;background:transparent;border-radius:6px;cursor:pointer;padding:7px 10px;text-align:left;font-variant-numeric:tabular-nums}
+#pop button:hover{background:var(--sunk)}
+#pop button[aria-selected="true"]{background:var(--accent);color:var(--accent-fg);font-weight:600}
+.plist{display:flex;flex-direction:column;gap:2px;min-width:230px}
+.ptime{display:flex;gap:16px}
+.plab{margin:0 0 6px 2px;font-size:12px;color:var(--muted)}
+.pgrid{display:grid;gap:3px}
+.pgrid.h{grid-template-columns:repeat(6,38px)} .pgrid.m{grid-template-columns:repeat(3,38px)}
+#pop .pgrid button,#pop .dg button{text-align:center;padding:7px 0}
+.pcal .hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-weight:600}
+.pcal .wk,.pcal .dg{display:grid;grid-template-columns:repeat(7,36px);gap:2px}
+.pcal .wk span{text-align:center;font-size:12px;color:var(--muted);padding:4px 0}
+#pop .dg button.today{box-shadow:inset 0 0 0 1px var(--accent)}
+.pcal .ft{display:flex;justify-content:flex-end;margin-top:6px}
+#pop .ft button{color:var(--accent)}
+.tree{overflow:auto;flex:1;min-height:260px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:4px 0}
+.tree ul{list-style:none;margin:0;padding:0}
+.trow{display:flex;align-items:center;gap:2px;padding:2px 8px}
+.trow:hover{background:var(--accent-soft)}
+.trow label{display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;min-width:0;padding:3px 0;overflow-wrap:anywhere}
+.trow input{accent-color:var(--accent);width:16px;height:16px;flex:none}
+.tw{width:26px;height:26px;border:0;background:transparent;cursor:pointer;color:var(--muted);border-radius:4px;flex:none}
+.tw:hover{background:var(--sunk)}
+.tree .sub{padding:3px 8px;color:var(--muted);font-size:12.5px}
+select{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font:inherit;color:inherit;max-width:100%}
+input[type=password]{font-family:var(--mono);font-size:13px}
+input[type=text],input[type=password],input[type=time],input[type=date],input[type=number],textarea{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 9px;min-width:0}
+input[type=text].path{font-family:var(--mono);font-size:13px}
+textarea{width:100%;min-height:56px;font-family:var(--mono);font-size:13px;resize:vertical}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.pri{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-weight:600}
+.btn.danger{color:var(--bad)} .btn.danger.armed{background:var(--bad);color:#fff;border-color:var(--bad)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.block{width:100%}
+.srcs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.srcs li{display:flex;gap:10px;align-items:flex-start;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+.srcs .p{font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
+.srcs .t{font-family:var(--mono);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.x{border:0;background:transparent;cursor:pointer;color:var(--muted);font-size:16px;line-height:1;padding:2px 6px;border-radius:4px}
+.x:hover{background:var(--bad-soft);color:var(--bad)}
+.empty{color:var(--muted);padding:6px 0}
+.days{display:flex;gap:6px;flex-wrap:wrap}
+.day{width:44px;height:34px;border:1px solid var(--line);background:var(--bg);border-radius:6px;cursor:pointer;font-weight:600;color:var(--muted)}
+.day[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+label.f{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:center}
+label.c{display:flex;gap:8px;align-items:flex-start;cursor:pointer}
+label.c input{margin-top:3px;accent-color:var(--accent)}
+.note{color:var(--muted);font-size:12.5px;margin:0}
+.msg{font-size:12.5px;margin:0} .msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)} .msg.warn{color:var(--warn)}
+code,pre{font-family:var(--mono);font-size:12.5px}
+code{background:var(--sunk);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--sunk);border-radius:6px;padding:10px;margin:0;overflow:auto;max-height:260px;white-space:pre-wrap}
+.kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 10px;margin:0;font-variant-numeric:tabular-nums}
+.kv dt{color:var(--muted)} .kv dd{margin:0;overflow-wrap:anywhere}
+.gate{max-width:520px;margin:10vh auto;text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center}
+.gate h2{font-size:20px;margin:0;color:var(--fg);letter-spacing:0}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:20px;z-index:20}
+.dlg{background:var(--panel);border:1px solid var(--line);border-radius:10px;width:min(640px,100%);max-height:min(620px,100%);display:flex;flex-direction:column;gap:10px;padding:16px}
+.dlg h3{margin:0;font-size:15px}
+.dirs{list-style:none;margin:0;padding:0;overflow:auto;flex:1;min-height:160px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+.dirs button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:7px 12px;cursor:pointer;font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
+.dirs button:hover{background:var(--accent-soft)}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:99px;z-index:30;max-width:90vw;font-size:13px}
+@media (max-width:760px){
+  html,body{height:auto}
+  .app{grid-template-columns:1fr;height:auto}
+  aside{border-right:0;border-bottom:1px solid var(--line);padding-right:max(16px,env(safe-area-inset-right,0px))}
+  .jobs{max-height:220px}
+  main{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+  label.f,.kv{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:no-preference){ .btn,.day,.job{transition:background .12s,border-color .12s} }
+</style>
+
+<div class="app">
+  <aside id="side"></aside>
+  <main><div class="wrap" id="main"></div></main>
+</div>
+<div id="modal" hidden></div>
+<div id="pop" hidden></div>
+<div id="toast" hidden role="status"></div>
+
+<script type="text/plain" id="engine-src">
+# NAS backup engine. Written and kept up to date by the "NAS 備份排程" app.
+# Do not edit by hand: the app overwrites this file when it starts.
+param(
+    [string]$Action = 'Status',
+    [string]$JobId  = '',
+    [switch]$Force
+)
+
+$ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
+
+$Root       = $PSScriptRoot
+$ConfigPath = Join-Path $Root 'config.json'
+$LogDir     = Join-Path $Root 'logs'
+$StatusDir  = Join-Path $Root 'status'
+$TaskPath   = '\NasBackup\'
+$DayNames   = @('Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday')
+
+function Read-Config {
+    if (-not (Test-Path -LiteralPath $ConfigPath)) { return $null }
+    return (Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json)
+}
+
+function Get-Jobs {
+    $cfg = Read-Config
+    if ($null -eq $cfg -or $null -eq $cfg.jobs) { return @() }
+    return @($cfg.jobs | Where-Object { $null -ne $_ })
+}
+
+function Get-TaskName([string]$id) { return "NasBackup_$id" }
+
+function Assert-JobId([string]$id) {
+    if ($id -notmatch '^[A-Za-z0-9_-]+$') { throw "Invalid job id: '$id'" }
+}
+
+function Get-Freq($job) {
+    if ($job.freq) { return [string]$job.freq }
+    return 'custom'
+}
+
+function ConvertTo-Date($text) {
+    if ([string]::IsNullOrWhiteSpace([string]$text)) { return $null }
+    try { return [datetime]::Parse([string]$text, [Globalization.CultureInfo]::InvariantCulture) } catch { return $null }
+}
+
+function Get-TimeOfDay($job) {
+    $parts = ([string]$job.time).Split(':')
+    return (New-TimeSpan -Hours ([int]$parts[0]) -Minutes ([int]$parts[1]))
+}
+
+# When the job last ran (end time if it finished, else start time).
+function Get-LastRun([string]$id) {
+    $sf = Join-Path $StatusDir "$id.json"
+    if (-not (Test-Path -LiteralPath $sf)) { return $null }
+    try {
+        $s = Get-Content -LiteralPath $sf -Raw -Encoding UTF8 | ConvertFrom-Json
+        $d = ConvertTo-Date $s.end
+        if (-not $d) { $d = ConvertTo-Date $s.start }
+        return $d
+    } catch { return $null }
+}
+
+# The due date inside the month of $anyDate; a day the month lacks falls on its last day.
+function Get-MonthDue([datetime]$anyDate, [int]$dom) {
+    $dim = [datetime]::DaysInMonth($anyDate.Year, $anyDate.Month)
+    return (New-Object datetime($anyDate.Year, $anyDate.Month, [Math]::Min($dom, $dim)))
+}
+
+function Get-MonthDay($job)  { return [Math]::Max(1, [Math]::Min(31, [int]$job.monthDay)) }
+function Get-EveryDays($job) { return [Math]::Max(1, [int]$job.everyDays) }
+
+# 'monthly' and 'afterDays' jobs wake up every day; this decides whether today is a backup day.
+function Test-Due($job) {
+    $freq = Get-Freq $job
+    if ($freq -ne 'monthly' -and $freq -ne 'afterDays') { return $true }
+    $today = (Get-Date).Date
+    $last  = Get-LastRun $job.id
+
+    if ($freq -eq 'afterDays') {
+        if (-not $last) { return $true }
+        return ($today -ge $last.Date.AddDays((Get-EveryDays $job)))
+    }
+
+    $dom = Get-MonthDay $job
+    $due = Get-MonthDue $today $dom
+    if ($today -eq $due) { return $true }
+    if (-not $job.startWhenAvailable) { return $false }
+
+    # Catch up a missed day: the latest due date must be newer than the last run or schedule change.
+    $recent = $due
+    if ($due -gt $today) { $recent = Get-MonthDue $today.AddMonths(-1) $dom }
+    $baseline = $last
+    $since = ConvertTo-Date $job.scheduleSince
+    if ((-not $baseline) -or ($since -and $since -gt $baseline)) { $baseline = $since }
+    if (-not $baseline) { return $false }
+    return ($baseline.Date -lt $recent)
+}
+
+function Get-NextDue($job) {
+    $now  = Get-Date
+    $tod  = Get-TimeOfDay $job
+    $slot = $now.Date + $tod
+    if ($slot -le $now) { $slot = $slot.AddDays(1) }
+
+    if ((Get-Freq $job) -eq 'afterDays') {
+        $last = Get-LastRun $job.id
+        if (-not $last) { return $slot }
+        $c = $last.Date.AddDays((Get-EveryDays $job)) + $tod
+        if ($c -le $now) { return $slot }
+        return $c
+    }
+
+    $dom = Get-MonthDay $job
+    $c = (Get-MonthDue $now.Date $dom) + $tod
+    if ($c -le $now) { $c = (Get-MonthDue $now.Date.AddMonths(1) $dom) + $tod }
+    return $c
+}
+
+function Sync-Tasks {
+    $jobs = Get-Jobs
+    $want = @{}
+    foreach ($j in $jobs) { $want[(Get-TaskName $j.id)] = $true }
+
+    $existing = @(Get-ScheduledTask -TaskPath $TaskPath -ErrorAction SilentlyContinue)
+    foreach ($t in $existing) {
+        if (-not $want.ContainsKey($t.TaskName)) {
+            Unregister-ScheduledTask -TaskName $t.TaskName -TaskPath $TaskPath -Confirm:$false
+        }
+    }
+
+    foreach ($j in $jobs) {
+        Assert-JobId $j.id
+        # conhost --headless runs the engine with no window at all. Plain "-WindowStyle Hidden"
+        # still pops up a window when Windows Terminal is the default terminal.
+        $arg = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Action Run -JobId $($j.id)"
+        $action   = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $arg
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                        -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+        if ($j.startWhenAvailable) { $settings.StartWhenAvailable = $true }
+        $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+
+        $params = @{
+            TaskName  = (Get-TaskName $j.id)
+            TaskPath  = $TaskPath
+            Action    = $action
+            Settings  = $settings
+            Principal = $principal
+            Force     = $true
+        }
+
+        if ($j.enabled) {
+            $freq = Get-Freq $j
+            if ($freq -eq 'custom') {
+                $days = @(@($j.days) | Where-Object { $null -ne $_ } | ForEach-Object { $DayNames[[int]$_] })
+                if ($days.Count -gt 0) {
+                    $params.Trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At ([string]$j.time)
+                }
+            } elseif ($freq -eq 'weekly' -or $freq -eq 'biweekly') {
+                $first = (ConvertTo-Date $j.startDate)
+                if (-not $first) { $first = (Get-Date) }
+                $first = $first.Date + (Get-TimeOfDay $j)
+                $interval = 1
+                if ($freq -eq 'biweekly') { $interval = 2 }
+                $params.Trigger = New-ScheduledTaskTrigger -Weekly -WeeksInterval $interval -DaysOfWeek $first.DayOfWeek -At $first
+            } else {
+                # monthly / afterDays: wake up daily, the engine decides whether today is due.
+                $params.Trigger = New-ScheduledTaskTrigger -Daily -At ([string]$j.time)
+            }
+        }
+        Register-ScheduledTask @params | Out-Null
+    }
+}
+
+function Get-Status {
+    $list = @()
+    foreach ($j in (Get-Jobs)) {
+        $o = [ordered]@{ id = $j.id; registered = $false; state = ''; nextRun = ''; lastRun = ''; last = $null }
+        $t = Get-ScheduledTask -TaskName (Get-TaskName $j.id) -TaskPath $TaskPath -ErrorAction SilentlyContinue
+        if ($t) {
+            $o.registered = $true
+            $o.state = "$($t.State)"
+            $i = $t | Get-ScheduledTaskInfo
+            if ($i.NextRunTime) { $o.nextRun = $i.NextRunTime.ToString('yyyy-MM-ddTHH:mm:ss') }
+            if ($i.LastRunTime -and $i.LastRunTime.Year -gt 2000) { $o.lastRun = $i.LastRunTime.ToString('yyyy-MM-ddTHH:mm:ss') }
+            $freq = Get-Freq $j
+            if ($o.nextRun -and ($freq -eq 'monthly' -or $freq -eq 'afterDays')) {
+                try { $o.nextRun = (Get-NextDue $j).ToString('yyyy-MM-ddTHH:mm:ss') } catch {}
+            }
+        }
+        $sf = Join-Path $StatusDir "$($j.id).json"
+        if (Test-Path -LiteralPath $sf) {
+            try { $o.last = (Get-Content -LiteralPath $sf -Raw -Encoding UTF8 | ConvertFrom-Json) } catch {}
+        }
+        $list += [pscustomobject]$o
+    }
+    return [ordered]@{ ok = $true; jobs = @($list) }
+}
+
+# Token and chat id come from the app's settings; empty ones fall back to environment variables.
+function Send-Telegram([string]$Message, [switch]$Strict) {
+    $token = ''; $chat = ''
+    $cfg = Read-Config
+    if ($cfg -and $cfg.telegram) { $token = [string]$cfg.telegram.token; $chat = [string]$cfg.telegram.chatId }
+    if ([string]::IsNullOrWhiteSpace($token)) { $token = $env:TELEGRAM_BOT_TOKEN }
+    if ([string]::IsNullOrWhiteSpace($chat))  { $chat  = $env:TELEGRAM_CHAT_ID }
+    if ([string]::IsNullOrWhiteSpace($token) -or [string]::IsNullOrWhiteSpace($chat)) {
+        if ($Strict) { throw 'Bot Token or Chat ID is empty.' }
+        return
+    }
+    if ($Message.Length -gt 3800) { $Message = $Message.Substring(0, 3800) + "`n...(truncated)" }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-RestMethod -Uri "https://api.telegram.org/bot$($token.Trim())/sendMessage" -Method Post -Body @{ chat_id = $chat.Trim(); text = $Message } | Out-Null
+    } catch {
+        if ($Strict) {
+            $code = ''
+            try { $code = [int]$_.Exception.Response.StatusCode } catch {}
+            if ($code -eq 401 -or $code -eq 404) { throw 'Telegram rejected the Bot Token.' }
+            if ($code -eq 400 -or $code -eq 403) { throw 'Telegram rejected the Chat ID (wrong id, or the bot has not been started in that chat).' }
+            throw "Could not reach Telegram ($code)."
+        }
+    }
+}
+
+function Get-TargetPath([string]$Source, [string]$Dest) {
+    $full = [IO.Path]::GetFullPath($Source)
+    $root = [IO.Path]::GetPathRoot($full)
+    if ($root -match '^([A-Za-z]):') { $label = $Matches[1].ToUpper() }
+    else { $label = ($root.Trim('\') -replace '[\\:]', '_') }
+    $rel = $full.Substring($root.Length).Trim('\')
+    $target = Join-Path $Dest $label
+    if ($rel) { $target = Join-Path $target $rel; $src = $full.TrimEnd('\') } else { $src = $root }
+    return @{ Source = $src; Target = $target; IsRoot = (-not $rel) }
+}
+
+function Invoke-Backup([string]$id, [bool]$forced) {
+    Assert-JobId $id
+    $cfg = Read-Config
+    $job = Get-Jobs | Where-Object { $_.id -eq $id } | Select-Object -First 1
+    if (-not $job) { throw "Job not found: $id" }
+
+    # "Run now" from the app leaves a flag file, which skips the due check once.
+    $flag = Join-Path $StatusDir "$id.force"
+    if (Test-Path -LiteralPath $flag) { $forced = $true; Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue }
+    if ((-not $forced) -and (-not (Test-Due $job))) { return 'skipped' }
+
+    foreach ($d in @($LogDir, $StatusDir)) {
+        if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+    }
+    $log        = Join-Path $LogDir "$id.log"
+    $statusFile = Join-Path $StatusDir "$id.json"
+    $start      = Get-Date
+    $problems   = New-Object System.Collections.Generic.List[string]
+    $results    = @()
+
+    ([ordered]@{ state = 'running'; start = $start.ToString('yyyy-MM-ddTHH:mm:ss') } | ConvertTo-Json) |
+        Set-Content -LiteralPath $statusFile -Encoding UTF8
+
+    $threads = 8
+    if ($job.threads) { $threads = [Math]::Max(1, [Math]::Min(128, [int]$job.threads)) }
+    $dest = ([string]$job.dest).TrimEnd('\')
+
+    if (-not (Test-Path -LiteralPath $dest)) {
+        try { New-Item -ItemType Directory -Path $dest -Force | Out-Null } catch {}
+    }
+
+    if (-not (Test-Path -LiteralPath $dest)) {
+        $problems.Add("Destination not reachable: $dest")
+    } else {
+        foreach ($source in @($job.sources)) {
+            if ([string]::IsNullOrWhiteSpace($source)) { continue }
+            try {
+                if (-not (Test-Path -LiteralPath $source)) {
+                    $problems.Add("Source missing or not mounted: $source")
+                    continue
+                }
+                $count = @(Get-ChildItem -LiteralPath $source -Force -ErrorAction SilentlyContinue | Select-Object -First 5).Count
+                if ($count -eq 0) {
+                    $problems.Add("Source is empty, skipped to avoid a bad sync: $source")
+                    continue
+                }
+
+                $p = Get-TargetPath $source $dest
+                if (-not (Test-Path -LiteralPath $p.Target)) { New-Item -ItemType Directory -Path $p.Target -Force | Out-Null }
+
+                $xd = @('System Volume Information', '$RECYCLE.BIN') + @(@($job.excludeDirs) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                $rcArgs = @($p.Source, $p.Target, '/E', '/XO', '/FFT', '/Z', '/XJ', "/MT:$threads", '/R:1', '/W:1', '/XD') + $xd +
+                          @('/XF', 'DumpStack.log', 'DumpStack.log.tmp', '/NFL', '/NDL', '/NP', "/LOG+:$log")
+                & robocopy.exe @rcArgs | Out-Null
+                $rc = $LASTEXITCODE
+
+                # Copying a drive root makes robocopy mark the target folder hidden+system; undo that.
+                if ($p.IsRoot) { & attrib.exe -s -h $p.Target | Out-Null }
+
+                $results += [pscustomobject]@{ source = $source; target = $p.Target; code = $rc }
+                if ($rc -ge 8) { $problems.Add("Robocopy failed (code $rc): $source") }
+            } catch {
+                $problems.Add("Backup failed for ${source}: $($_.Exception.Message)")
+            }
+        }
+    }
+
+    $tail = ''
+    if (Test-Path -LiteralPath $log) {
+        try { $tail = (Get-Content -LiteralPath $log -Tail 30 -Encoding Default| Out-String).Trim() } catch {}
+    }
+    $end = Get-Date
+    $ok  = ($problems.Count -eq 0)
+
+    ([ordered]@{
+        state    = 'done'
+        ok       = $ok
+        start    = $start.ToString('yyyy-MM-ddTHH:mm:ss')
+        end      = $end.ToString('yyyy-MM-ddTHH:mm:ss')
+        problems = @($problems)
+        results  = @($results)
+        tail     = $tail
+    } | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $statusFile -Encoding UTF8
+
+    if ((-not $ok) -or $cfg.notifyAlways) {
+        $head = 'NAS backup finished.'
+        if (-not $ok) { $head = 'NAS backup has problems.' }
+        $probText = 'None'
+        if (-not $ok) { $probText = ($problems -join "`n") }
+        Send-Telegram ("$head`nJob: $($job.name)`nDest: $dest`nTime: $start -> $end`n`n== Problems ==`n$probText`n`n== Log ==`n$tail")
+    }
+
+    if ($job.shutdownAfter) { & shutdown.exe /s /t 60 /c "NAS backup '$($job.name)' finished. Run 'shutdown /a' to cancel." | Out-Null }
+    return 'done'
+}
+
+$result = $null
+try {
+    switch ($Action) {
+        'Run'    { $outcome = Invoke-Backup $JobId ([bool]$Force); $result = @{ ok = $true; outcome = "$outcome" } }
+        'Sync'   { Sync-Tasks; $result = Get-Status }
+        'Status' { $result = Get-Status }
+        'TestNotify' { Send-Telegram "NAS backup: test message from $env:COMPUTERNAME. Notifications are working." -Strict; $result = @{ ok = $true } }
+        'Start'  { Assert-JobId $JobId
+                   if (-not (Test-Path -LiteralPath $StatusDir)) { New-Item -ItemType Directory -Path $StatusDir -Force | Out-Null }
+                   Set-Content -LiteralPath (Join-Path $StatusDir "$JobId.force") -Value '1'
+                   Start-ScheduledTask -TaskPath $TaskPath -TaskName (Get-TaskName $JobId); $result = @{ ok = $true } }
+        'Stop'   { Assert-JobId $JobId
+                   Stop-ScheduledTask -TaskPath $TaskPath -TaskName (Get-TaskName $JobId) -ErrorAction SilentlyContinue
+                   # Stopping the task can leave the engine and robocopy running. End this job's engine first
+                   # (so it cannot start the next folder), then the copies that belong to it (matched by its log file).
+                   $killed = 0
+                   $runArg = "-Action Run -JobId $JobId"
+                   Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object {
+                       $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($PSCommandPath) -and $_.CommandLine.TrimEnd().EndsWith($runArg)
+                   } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $killed++ }
+                   $needle = "\logs\$JobId.log"
+                   Get-CimInstance Win32_Process -Filter "Name='Robocopy.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($needle) } | ForEach-Object {
+                       Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $killed++
+                   }
+                   $sf = Join-Path $StatusDir "$JobId.json"
+                   $startText = ''
+                   try { $startText = [string](Get-Content -LiteralPath $sf -Raw -Encoding UTF8 | ConvertFrom-Json).start } catch {}
+                   if (Test-Path -LiteralPath $StatusDir) {
+                       ([ordered]@{ state = 'done'; ok = $false; start = $startText; end = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
+                                    problems = @('Stopped by user before the backup finished.'); results = @(); tail = '' } | ConvertTo-Json -Depth 4) |
+                           Set-Content -LiteralPath $sf -Encoding UTF8
+                   }
+                   $result = @{ ok = $true; killed = $killed } }
+        default  { throw "Unknown action: $Action" }
+    }
+} catch {
+    $result = @{ ok = $false; error = "$($_.Exception.Message)" }
+}
+$result | ConvertTo-Json -Depth 8 -Compress
+</script>
+
+<script type="module">
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DAYS = ['日','一','二','三','四','五','六'];
+const DEV_EXCLUDES = ['node_modules','.gradle','target','build','dist','.venv','venv','__pycache__'];
+const HIDE = new Set(['$RECYCLE.BIN','System Volume Information','$Recycle.Bin','Config.Msi','Recovery']);
+
+let D = null, live = false, base = '', enginePath = '', cfgPath = '';
+let cfg = { version: 1, notifyAlways: false, jobs: [] };
+let sel = null, dirty = false, stat = {}, busy = false, destTest = {}, armedDelete = null;
+let acct = '';
+let saved = '';   // 上次儲存（或載入）時的設定，給「放棄修改」還原用
+let br = null, tv = null, nt = null, gate = 'loading', installable = false, timer = null;
+
+const FREQS = [['weekly','每週'],['biweekly','每兩週'],['monthly','每月'],['afterDays','每次備份完成後隔 N 天'],['custom','自訂（指定星期幾）']];
+const pad = n => String(n).padStart(2, '0');
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const nowStr = () => { const d = new Date(); return `${todayStr()}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+function norm(j){ j.freq ??= 'custom'; j.startDate ??= todayStr(); j.monthDay ??= 1; j.everyDays ??= 7; j.days ??= []; j.sources ??= []; j.excludeDirs ??= []; return j; }
+
+const DEMO = { version: 1, notifyAlways: false, jobs: [
+  { id:'demo1', name:'外接硬碟整顆（範例）', enabled:true, sources:['H:\\'], dest:'\\\\nas\\Backup', freq:'biweekly', startDate:'2026-12-04', days:[], time:'00:00', threads:8, excludeDirs:[], shutdownAfter:false, startWhenAvailable:true },
+  { id:'demo2', name:'C 槽專案資料夾（範例）', enabled:true, sources:['C:\\Users\\me\\projects','C:\\Users\\me\\IdeaProjects'], dest:'\\\\nas\\Backup', days:[1], time:'01:30', threads:8, excludeDirs:[...DEV_EXCLUDES], shutdownAfter:false, startWhenAvailable:true },
+]};
+
+/* ---------- 路徑工具 ---------- */
+const join = (a, n) => (a.endsWith('\\') ? a : a + '\\') + n;
+function parentOf(p){
+  if (/^[A-Za-z]:\\?$/.test(p)) return '';
+  if (/^\\\\[^\\]+\\[^\\]+\\?$/.test(p)) return '';
+  const q = p.replace(/\\+$/, ''); const i = q.lastIndexOf('\\');
+  const up = q.slice(0, i);
+  return /^[A-Za-z]:$/.test(up) ? up + '\\' : up;
+}
+function targetOf(src, dest){
+  const d = (dest || '').replace(/\\+$/, '');
+  let m = src.match(/^([A-Za-z]):\\?(.*)$/), label, rel;
+  if (m) { label = m[1].toUpperCase(); rel = m[2]; }
+  else if ((m = src.match(/^\\\\([^\\]+)\\([^\\]+)\\?(.*)$/))) { label = m[1] + '_' + m[2]; rel = m[3]; }
+  else { label = '_'; rel = src; }
+  rel = rel.replace(/\\+$/, '');
+  return d + '\\' + label + (rel ? '\\' + rel : '');
+}
+const hostOf = p => (p.match(/^\\\\([^\\]+)/) || [])[1] || '';
+
+/* ---------- 顯示工具 ---------- */
+function toast(t){ const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 4200); }
+function fmt(iso){ if (!iso) return ''; const d = new Date(iso); if (isNaN(d)) return iso;
+  const p = n => String(n).padStart(2,'0'); return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())}（${DAYS[d.getDay()]}）${p(d.getHours())}:${p(d.getMinutes())}`; }
+function whenText(j){
+  if (!j.enabled) return '排程已停用';
+  const f = j.freq || 'custom';
+  if (f === 'weekly' || f === 'biweekly') {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(j.startDate || ''); if (!m) return '尚未設定起始日期';
+    const d = new Date(+m[1], +m[2] - 1, +m[3]);
+    return `${f === 'weekly' ? '每週' : '每兩週的週'}${DAYS[d.getDay()]} ${j.time}（從 ${+m[2]}/${+m[3]} 起算）`;
+  }
+  if (f === 'monthly') return `每月 ${j.monthDay} 號 ${j.time}`;
+  if (f === 'afterDays') return `每次備份完成後隔 ${j.everyDays} 天，在 ${j.time} 執行`;
+  const ds = [...(j.days||[])].sort();
+  if (!ds.length) return '未排程，只能手動執行';
+  return (ds.length === 7 ? '每天' : '每週' + ds.map(d => DAYS[d]).join('、')) + ' ' + j.time;
+}
+function pillOf(j){
+  const s = stat[j.id];
+  if (s?.state === 'Running') return ['run','執行中'];
+  if (live && (!s || !s.registered)) return ['warn','尚未套用'];
+  if (s?.last?.state === 'done') return s.last.ok ? ['ok','上次成功'] : ['bad','上次有問題'];
+  return ['', '尚未執行'];
+}
+const job = () => cfg.jobs.find(j => j.id === sel);
+function touch(){ dirty = true; renderSide(); const b = $('#dirtyBanner'); if (b) b.hidden = false; }
+
+/* ---------- 引擎呼叫 ---------- */
+async function engine(action, id){
+  const cmd = `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${enginePath}" -Action ${action}` + (id ? ` -JobId ${id}` : '');
+  const r = await D.childProcess.exec(cmd, { timeout: 120000 });
+  const out = r.stdout || ''; const a = out.indexOf('{'), b = out.lastIndexOf('}');
+  if (a < 0 || b < a) throw new Error((r.stderr || out || '備份引擎沒有回應').trim().slice(0, 300));
+  const o = JSON.parse(out.slice(a, b + 1));
+  if (!o.ok) throw new Error(o.error || '備份引擎回報失敗');
+  return o;
+}
+function takeStatus(o){ stat = {}; for (const s of (o.jobs || [])) stat[s.id] = s; }
+async function refresh(quiet){
+  if (!live || busy) return;
+  try { takeStatus(await engine('Status')); renderSide(); renderResult(); renderRunBtn(); }
+  catch (e) { if (!quiet) toast('讀取狀態失敗：' + e.message); }
+}
+function schedule(){
+  clearTimeout(timer);
+  const running = Object.values(stat).some(s => s.state === 'Running');
+  timer = setTimeout(async () => { if (!document.hidden) await refresh(true); schedule(); }, running ? 5000 : 30000);
+}
+
+/* ---------- 儲存 ---------- */
+function problemsOf(j){
+  const p = [];
+  if (!j.name.trim()) p.push('任務名稱不能空白');
+  if (!j.sources.length) p.push('至少要有一個來源資料夾');
+  if (!j.dest.trim()) p.push('尚未選擇目的地');
+  if (!/^\d{2}:\d{2}$/.test(j.time)) p.push('開始時間格式不對');
+  if ((j.freq === 'weekly' || j.freq === 'biweekly') && !/^\d{4}-\d{2}-\d{2}$/.test(j.startDate || '')) p.push('請選擇起始日期');
+  if (j.freq === 'monthly' && !(j.monthDay >= 1 && j.monthDay <= 31)) p.push('每月幾號要填 1 到 31');
+  if (j.freq === 'afterDays' && !(j.everyDays >= 1)) p.push('間隔天數至少要 1');
+  return p;
+}
+async function save(){
+  if (!live) return toast('這裡只是預覽。安裝成 App 之後才能儲存與排程。');
+  for (const j of cfg.jobs) { const p = problemsOf(j); if (p.length) { sel = j.id; render(); return toast(`「${j.name || '未命名'}」：${p[0]}`); } }
+  busy = true; renderSide();
+  try {
+    await D.fs.writeFile(cfgPath, JSON.stringify(cfg, null, 2), 'utf8');
+    saved = JSON.stringify(cfg);
+    takeStatus(await engine('Sync'));
+    dirty = false; toast('已儲存，Windows 排程已更新');
+  } catch (e) { toast('儲存失敗：' + e.message); }
+  busy = false; render(); schedule();
+}
+
+/* ---------- 畫面：左欄 ---------- */
+function renderSide(){
+  const items = cfg.jobs.map(j => { const [c, t] = pillOf(j);
+    return `<li><button class="job" data-act="sel" data-id="${esc(j.id)}" aria-current="${j.id === sel}">
+      <span class="nm"><span>${esc(j.name || '未命名')}</span><span class="pill ${c}">${t}</span></span>
+      <span class="when">${esc(whenText(j))}</span></button></li>`; }).join('');
+  $('#side').innerHTML = `
+    <div><h1>NAS 備份排程</h1><p class="sub">${live ? '每個任務對應一個 Windows 排程' : '預覽模式'}</p></div>
+    <ul class="jobs">${items || '<li class="empty">還沒有任務</li>'}</ul>
+    <button class="btn block" data-act="new">＋ 新增備份任務</button>
+    <button class="btn pri block" data-act="save" ${busy ? 'disabled' : ''}>${busy ? '處理中…' : (dirty ? '儲存並套用排程 ●' : '儲存並套用排程')}</button>
+    <button class="btn block" data-act="nt-open">Telegram 通知設定${cfg.telegram?.token && cfg.telegram?.chatId ? '　✓' : ''}</button>`;
+}
+
+/* ---------- 畫面：右欄 ---------- */
+function renderRunBtn(){
+  const el = $('#runBox'); const j = job(); if (!el || !j) return;
+  const running = stat[j.id]?.state === 'Running';
+  el.innerHTML = running
+    ? `<button class="btn" data-act="stop">停止備份</button>`
+    : `<button class="btn" data-act="run">立即執行</button>`;
+}
+function renderResult(){
+  const el = $('#resultBox'); const j = job(); if (!el || !j) return;
+  const s = stat[j.id]; const L = s?.last;
+  let h = `<h2>執行狀態</h2><dl class="kv">`;
+  h += `<dt>下次執行</dt><dd>${s?.nextRun ? esc(fmt(s.nextRun)) : (live ? '沒有排定' : '—')}</dd>`;
+  if (s?.state === 'Running') h += `<dt>目前</dt><dd>備份執行中${L?.start ? '，開始於 ' + esc(fmt(L.start)) : ''}</dd>`;
+  if (L?.state === 'done') {
+    h += `<dt>上次執行</dt><dd>${esc(fmt(L.start))} → ${esc(fmt(L.end))}</dd>`;
+    h += `<dt>結果</dt><dd><span class="pill ${L.ok ? 'ok' : 'bad'}">${L.ok ? '成功' : '有問題'}</span></dd>`;
+  }
+  h += `</dl>`;
+  if (L?.problems?.length) h += `<ul class="msg bad" style="margin:0;padding-left:18px">${L.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>`;
+  if (L?.tail) h += `<pre>${esc(L.tail)}</pre>`;
+  if (!L && s?.state !== 'Running') h += `<p class="note">這個任務還沒有執行過。</p>`;
+  if (live) h += `<div class="row"><button class="btn" data-act="log">開啟完整 log</button><button class="btn" data-act="refresh">重新整理</button></div>`;
+  el.innerHTML = h;
+}
+function renderSources(){
+  const el = $('#srcBox'); const j = job(); if (!el || !j) return;
+  const rows = j.sources.map((s, i) => `<li><div class="grow">
+      <div class="p">${esc(s)}${/^[A-Za-z]:\\?$/.test(s) ? '　<span class="pill">整顆磁碟</span>' : ''}</div>
+      <div class="t">→ ${esc(j.dest ? targetOf(s, j.dest) : '（選好目的地後顯示）')}</div>
+      ${/\\OneDrive(\\|$)/i.test(s) ? '<p class="msg warn">這個資料夾在 OneDrive 裡。只存在雲端的檔案被讀到時會整批下載回來。</p>' : ''}
+    </div><button class="x" data-act="rmsrc" data-i="${i}" aria-label="移除 ${esc(s)}">×</button></li>`).join('');
+  el.innerHTML = `<h2>來源資料夾</h2>
+    <ul class="srcs">${rows || '<li class="empty">還沒有選任何資料夾。可以跨不同磁碟加入多個。</li>'}</ul>
+    <div class="row"><button class="btn" data-act="addsrc">勾選資料夾…</button></div>`;
+}
+function renderDestMsg(){
+  const el = $('#destMsg'); const j = job(); if (!el || !j) return;
+  const t = destTest[j.id];
+  const shareList = t?.shares?.length ? `<p class="note">這台 NAS 可用的共用資料夾：${t.shares.map(s => `<code>\\\\${esc(t.host)}\\${esc(s)}</code>`).join('、')}</p>` : '';
+  let h = '';
+  if (t?.state === 'testing') h = `<p class="msg">測試中…</p>`;
+  else if (t?.state === 'ok') h = t.kind === 'newsub'
+    ? `<p class="msg ok">共用資料夾連得到。<code>${esc(t.rest)}</code> 這層還不存在，第一次備份時會自動建立。</p>`
+    : `<p class="msg ok">連得到這個位置。</p>`;
+  else if (t?.state === 'fail') {
+    if (t.kind === 'noshare') h = `<p class="msg bad">NAS 上沒有叫「${esc(t.share)}」的共用資料夾。路徑的第一層必須是共用資料夾名稱。</p>` + shareList;
+    else if (t.kind === 'nocreds') h = `<p class="msg bad">連不到：Windows 還沒有存這台 NAS 的帳密。</p>
+      <p class="note">輸入你登入這台 NAS（DSM）用的帳號，再按右邊的按鈕。會跳出一個視窗讓你輸入密碼，密碼直接交給 Windows 保存，這個 App 不會看到。</p>
+      <div class="row"><input class="path" type="text" id="f-acct" value="${esc(acct)}" placeholder="你自己的 DSM 帳號" autocomplete="off" spellcheck="false" style="width:220px" aria-label="DSM 帳號">
+        <button class="btn pri" data-act="savecred">開啟視窗輸入密碼</button>
+        <button class="btn" data-act="copycmd">改用複製指令</button></div>
+      <p class="note">視窗關閉後，回來再按一次「測試連線」。</p>`;
+    else h = `<p class="msg bad">連不到：${esc(t.err)}</p>` + shareList +
+      (t.host ? `<p class="note">Windows 已經存有這台 NAS 的帳密。請確認路徑有沒有打錯，以及這個帳號對該資料夾有讀寫權限。</p>` : '');
+  }
+  el.innerHTML = h + `<p class="note">備份時會保留原本的結構：<code>目的地\\磁碟代號\\原本的路徑</code>。只會新增與更新檔案，不會刪除 NAS 上的東西。</p>`;
+}
+/* ---------- 自製的選單、時間、日曆面板（取代系統內建樣式） ---------- */
+let pop = null;
+const timeParts = j => /^\d{2}:\d{2}$/.test(j.time) ? j.time.split(':') : ['00', '00'];
+function dateLabel(s){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); if (!m) return '選擇日期';
+  return `${m[1]}/${m[2]}/${m[3]}（${DAYS[new Date(+m[1], +m[2] - 1, +m[3]).getDay()]}）`;
+}
+const pickBtn = (kind, label, aria) => `<button class="pick" id="p-${kind}" data-act="pop" data-kind="${kind}" aria-haspopup="true" aria-expanded="${pop?.kind === kind}" aria-label="${aria}">${esc(label)}</button>`;
+function closePop(){ if (!pop) return; pop = null; renderPop(); document.querySelectorAll('.pick').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+function renderPop(){
+  const el = $('#pop'), j = job();
+  const a = pop && j ? $('#p-' + pop.kind) : null;
+  if (!a) { pop = null; el.hidden = true; el.innerHTML = ''; return; }
+  let h = '';
+  if (pop.kind === 'freq') {
+    h = `<div class="plist" role="listbox">${FREQS.map(([v, t]) => `<button data-act="pf" data-v="${v}" role="option" aria-selected="${j.freq === v}">${t}</button>`).join('')}</div>`;
+  } else if (pop.kind === 'time') {
+    const [hh, mm] = timeParts(j);
+    const mins = [...new Set([...Array.from({ length: 12 }, (_, i) => pad(i * 5)), mm])].sort();
+    h = `<div class="ptime">
+      <div><p class="plab">時</p><div class="pgrid h">${Array.from({ length: 24 }, (_, i) => pad(i)).map(v => `<button data-act="ph" data-v="${v}" aria-selected="${v === hh}">${v}</button>`).join('')}</div></div>
+      <div><p class="plab">分</p><div class="pgrid m">${mins.map(v => `<button data-act="pm" data-v="${v}" aria-selected="${v === mm}">${v}</button>`).join('')}</div></div></div>`;
+  } else {
+    const first = new Date(pop.y, pop.m, 1), dim = new Date(pop.y, pop.m + 1, 0).getDate(), today = todayStr();
+    let cells = '<span></span>'.repeat(first.getDay());
+    for (let d = 1; d <= dim; d++) { const v = `${pop.y}-${pad(pop.m + 1)}-${pad(d)}`;
+      cells += `<button data-act="pd" data-v="${v}" class="${v === today ? 'today' : ''}" aria-selected="${v === j.startDate}">${d}</button>`; }
+    h = `<div class="pcal">
+      <div class="hd"><button data-act="pnav" data-d="-1" aria-label="上個月">‹</button><span>${pop.y} 年 ${pop.m + 1} 月</span><button data-act="pnav" data-d="1" aria-label="下個月">›</button></div>
+      <div class="wk">${DAYS.map(d => `<span>${d}</span>`).join('')}</div>
+      <div class="dg">${cells}</div>
+      <div class="ft"><button data-act="ptoday">今天</button></div></div>`;
+  }
+  el.innerHTML = h; el.hidden = false;
+  const r = a.getBoundingClientRect(), w = el.offsetWidth, ht = el.offsetHeight;
+  let top = r.bottom + 6; if (top + ht > innerHeight - 8) top = Math.max(8, r.top - 6 - ht);
+  el.style.top = top + 'px';
+  el.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+}
+function renderMain(){
+  const m = $('#main'); const j = job();
+  let top = '';
+  if (!live) top = `<div class="banner info"><span>${
+      gate === 'need-permission' ? '需要「完整電腦存取」權限，才能讀取資料夾、執行備份與建立排程。' :
+      gate === 'denied' ? '完整電腦存取被拒絕了，App 無法讀取資料夾或建立排程。' :
+      gate === 'loading' ? '載入中…' :
+      '這是預覽畫面，下面是範例任務。安裝成桌面 App 之後才能選資料夾、備份與排程。'}</span>${
+      gate === 'need-permission' ? '<button class="btn pri" data-act="grant">允許並開始</button>' :
+      gate === 'denied' ? '<button class="btn" data-act="manage">開啟權限設定</button>' :
+      installable ? '<button class="btn pri" data-act="install">安裝成 App</button>' : ''}</div>`;
+  if (!j) { m.innerHTML = top + `<div class="gate"><h2>還沒有備份任務</h2><p class="note">一個任務是一組「來源資料夾 + 目的地 + 排程」。例如 C 槽的專案每週一備份、H 槽整顆每週五備份，就建兩個任務。</p><button class="btn pri" data-act="new">建立第一個任務</button></div>`; return; }
+  m.innerHTML = top + `
+    <div class="banner" id="dirtyBanner" ${dirty ? '' : 'hidden'}><span>有尚未儲存的修改。儲存後才會更新 Windows 排程。</span><span class="row"><button class="btn" data-act="discard">放棄修改</button><button class="btn pri" data-act="save">儲存並套用排程</button></span></div>
+    <div class="head">
+      <input class="name" id="f-name" type="text" value="${esc(j.name)}" aria-label="任務名稱" placeholder="任務名稱">
+      <span id="runBox" class="row"></span>
+      <button class="btn danger ${armedDelete === j.id ? 'armed' : ''}" data-act="del">${armedDelete === j.id ? '確定刪除這個任務？' : '刪除'}</button>
+    </div>
+    <section id="srcBox"></section>
+    <section>
+      <h2>目的地</h2>
+      <div class="row">
+        <input class="path grow" id="f-dest" type="text" value="${esc(j.dest)}" placeholder="\\\\NAS位址\\共用資料夾名稱\\子資料夾" aria-label="目的地路徑" spellcheck="false">
+        <button class="btn" data-act="browsedest">瀏覽</button>
+        <button class="btn" data-act="testdest">測試連線</button>
+      </div>
+      <div id="destMsg"></div>
+    </section>
+    <section>
+      <h2>排程</h2>
+      <label class="c"><input type="checkbox" id="f-enabled" ${j.enabled ? 'checked' : ''}><span>啟用排程</span></label>
+      <div class="f" style="display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:center"><span>執行頻率</span><span>${pickBtn('freq', (FREQS.find(f => f[0] === j.freq) || FREQS[4])[1], '執行頻率')}</span></div>
+      ${j.freq === 'custom' ? `<div class="f" style="display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:center">
+        <span>執行日</span>
+        <div class="days" role="group" aria-label="執行日">${DAYS.map((d, i) => `<button class="day" data-act="day" data-i="${i}" aria-pressed="${j.days.includes(i)}">${d}</button>`).join('')}
+          <button class="btn" data-act="alldays">每天</button></div>
+      </div>` : ''}
+      ${j.freq === 'weekly' || j.freq === 'biweekly' ? `<div class="f" style="display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:center"><span>起始日期</span><span class="row">${pickBtn('date', dateLabel(j.startDate), '起始日期')}<span class="note">第一次在這天執行，之後每 ${j.freq === 'weekly' ? 7 : 14} 天一次</span></span></div>` : ''}
+      ${j.freq === 'monthly' ? `<label class="f"><span>每月幾號</span><span class="row"><input type="number" id="f-dom" min="1" max="31" value="${esc(j.monthDay)}" style="width:80px"><span class="note">該月沒有這一天時，改在月底執行</span></span></label>` : ''}
+      ${j.freq === 'afterDays' ? `<label class="f"><span>間隔天數 N</span><span class="row"><input type="number" id="f-n" min="1" max="365" value="${esc(j.everyDays)}" style="width:80px"><span class="note">從上次備份結束那天起算；還沒備份過就在下一個開始時間執行</span></span></label>` : ''}
+      <div class="f" style="display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:center"><span>開始時間</span><span class="row">${pickBtn('time', timeParts(j).join(':'), '開始時間')}<span class="note">24 小時制</span></span></div>
+      <p class="note" id="whenLine">${esc(whenText(j))}</p>
+      <label class="c"><input type="checkbox" id="f-catchup" ${j.startWhenAvailable ? 'checked' : ''}><span>錯過排程時間（例如當時電腦關機），下次開機後補跑</span></label>
+      <label class="c"><input type="checkbox" id="f-shutdown" ${j.shutdownAfter ? 'checked' : ''}><span>備份完成後自動關機<br><span class="note">會倒數 60 秒，期間可用 <code>shutdown /a</code> 取消。手動執行也會關機。</span></span></label>
+      <p class="note">排程用你目前的 Windows 帳號執行，所以到時間時電腦要開著且已登入（鎖定畫面可以）。</p>
+    </section>
+    <section>
+      <h2>進階</h2>
+      <label class="f"><span>同時複製數</span><span class="row"><input type="number" id="f-threads" min="1" max="64" value="${esc(j.threads)}" style="width:80px"><span class="note">備份時電腦會卡就調低，例如 4</span></span></label>
+      <div><p class="note" style="margin-bottom:6px">要排除的子資料夾名稱（用逗號或換行分隔，出現在任何一層都會跳過）</p>
+        <textarea id="f-ex" spellcheck="false" placeholder="例如 node_modules, build">${esc((j.excludeDirs || []).join(', '))}</textarea></div>
+      <div class="row"><button class="btn" data-act="devex">加入開發常見的排除項目</button></div>
+    </section>
+    <section id="resultBox"></section>`;
+  renderSources(); renderDestMsg(); renderRunBtn(); renderResult();
+}
+function render(){ renderSide(); renderMain(); }
+
+/* ---------- 資料夾瀏覽視窗 ---------- */
+async function browse(path){
+  br.path = path; br.err = ''; br.loading = true; renderModal();
+  try {
+    if (!path) {
+      const letters = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+      const ok = await Promise.all(letters.map(l => D.fs.exists(l + ':\\').catch(() => false)));
+      br.entries = letters.filter((_, i) => ok[i]).map(l => ({ name: l + ':\\', path: l + ':\\' }));
+    } else {
+      const es = await D.fs.readdir(path);
+      br.entries = es.filter(e => e.isDirectory && !HIDE.has(e.name)).map(e => e.name)
+        .sort((a, b) => a.localeCompare(b, 'zh-Hant')).map(n => ({ name: n, path: join(path, n) }));
+    }
+  } catch (e) { br.entries = []; br.err = e.message; }
+  br.loading = false; renderModal();
+}
+/* ---------- 目的地連線診斷 ---------- */
+async function probeDest(p){
+  const tryDir = q => Promise.race([D.fs.readdir(q).then(() => null, e => e.message || 'error'), new Promise(r => setTimeout(() => r('等了 15 秒沒有回應'), 15000))]);
+  const err = await tryDir(p);
+  if (!err) return { state: 'ok' };
+  const m = p.match(/^\\\\([^\\]+)(?:\\([^\\]+))?(?:\\(.*))?$/);
+  if (!m) return { state: 'fail', kind: 'other', err, host: '' };
+  const host = m[1], share = m[2] || '', rest = (m[3] || '').replace(/\\+$/, '');
+  if (!/^[A-Za-z0-9._-]+$/.test(host)) return { state: 'fail', kind: 'other', err, host: '' };
+  let stored = false, shares = [];
+  try {   // 有存帳密時，輸出裡主機名稱會出現兩次（標題一次、項目一次）
+    const r = await D.childProcess.exec(`cmdkey /list:${host}`, { timeout: 10000 });
+    stored = (r.stdout || '').toLowerCase().split(host.toLowerCase()).length - 1 >= 2;
+  } catch {}
+  try {
+    const r = await D.childProcess.exec(`chcp 65001>nul & net view \\\\${host}`, { timeout: 20000 });
+    const lines = (r.stdout || '').split(/\r?\n/); const i = lines.findIndex(l => /^-{10,}/.test(l));
+    if (i >= 0) shares = lines.slice(i + 1).map(l => (l.match(/^(\S.*?)\s{2,}\S/) || [])[1]).filter(Boolean);
+  } catch {}
+  if (share && shares.length && !shares.some(s => s.toLowerCase() === share.toLowerCase())) return { state: 'fail', kind: 'noshare', host, share, shares };
+  if (share && rest && !(await tryDir(`\\\\${host}\\${share}`))) return { state: 'ok', kind: 'newsub', rest };
+  return { state: 'fail', kind: stored ? 'other' : 'nocreds', host, err, shares };
+}
+
+/* ---------- Telegram 通知設定 ---------- */
+function renderNotify(msg, cls){
+  const el = $('#modal'); if (!nt) return;
+  el.hidden = false;
+  el.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="Telegram 通知設定">
+    <h3>Telegram 通知設定</h3>
+    <p class="note">備份出問題時，發訊息到你的 Telegram。兩欄都留空就不會通知。</p>
+    <label class="f"><span>Bot Token</span><input type="password" id="nt-token" value="${esc(nt.token)}" autocomplete="off" spellcheck="false" placeholder="向 @BotFather 建立機器人後取得"></label>
+    <label class="f"><span>Chat ID</span><input class="path" type="text" id="nt-chat" value="${esc(nt.chatId)}" autocomplete="off" spellcheck="false" placeholder="例如 123456789"></label>
+    <label class="c"><input type="checkbox" id="nt-always" ${nt.always ? 'checked' : ''}><span>備份成功也通知<br><span class="note">不勾選時只有出問題才通知</span></span></label>
+    <p class="note">這兩個值會以明文存在這台電腦的 <code>Documents\\NasBackup\\config.json</code>，不會上傳。留空時會改用系統環境變數 <code>TELEGRAM_BOT_TOKEN</code>、<code>TELEGRAM_CHAT_ID</code>（如果有設）。</p>
+    <p class="msg ${cls || ''}" id="nt-msg">${esc(msg || '')}</p>
+    <div class="row" style="justify-content:space-between">
+      <button class="btn" data-act="nt-test">傳送測試訊息</button><span class="grow"></span>
+      <button class="btn" data-act="nt-cancel">取消</button>
+      <button class="btn pri" data-act="nt-ok">確定</button>
+    </div></div>`;
+}
+function readNotify(){ nt.token = $('#nt-token').value.trim(); nt.chatId = $('#nt-chat').value.trim(); nt.always = $('#nt-always').checked; }
+function applyNotify(){ cfg.telegram = { token: nt.token, chatId: nt.chatId }; cfg.notifyAlways = nt.always; }
+
+/* ---------- 來源：樹狀多層勾選 ---------- */
+const low = s => s.toLowerCase();
+const withSep = p => p.endsWith('\\') ? p : p + '\\';
+const same = (a, b) => low(a) === low(b);
+const covers = (a, b) => !same(a, b) && low(b).startsWith(low(withSep(a)));   // a 是 b 的上層
+const mk = (name, path) => ({ name, path, kids: null, open: false, busy: false, err: '' });
+function findNode(path, list = tv.roots){
+  for (const n of list) {
+    if (same(n.path, path)) return n;
+    if (n.kids && covers(n.path, path)) { const r = findNode(path, n.kids); if (r) return r; }
+  }
+  return null;
+}
+async function loadKids(n){
+  if (n.kids) return;
+  n.busy = true; renderTree();
+  try {
+    const es = await D.fs.readdir(n.path);
+    n.kids = es.filter(e => e.isDirectory && !HIDE.has(e.name)).map(e => e.name)
+      .sort((a, b) => a.localeCompare(b, 'zh-Hant')).map(nm => mk(nm, join(n.path, nm)));
+  } catch (e) { n.kids = []; n.err = e.message; }
+  n.busy = false;
+}
+async function openTree(){
+  tv = { roots: [], sel: [...job().sources], loading: true }; renderTree();
+  const letters = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+  const ok = await Promise.all(letters.map(l => D.fs.exists(l + ':\\').catch(() => false)));
+  if (!tv) return;
+  tv.roots = letters.filter((_, i) => ok[i]).map(l => mk(l + ':\\', l + ':\\'));
+  tv.loading = false; renderTree();
+}
+async function toggleOpen(n){
+  if (n.open) { n.open = false; return renderTree(); }
+  n.open = true; await loadKids(n); if (tv) renderTree();
+}
+function toggleCheck(n){
+  const i = tv.sel.findIndex(s => same(s, n.path));
+  if (i >= 0) tv.sel.splice(i, 1);
+  else {
+    const anc = tv.sel.find(s => covers(s, n.path));
+    if (anc) {
+      // 在已整個勾選的上層裡取消一個子資料夾：把上層換成「其餘的兄弟資料夾」
+      tv.sel = tv.sel.filter(s => s !== anc);
+      let cur = findNode(anc);
+      while (cur && !same(cur.path, n.path)) {
+        const next = (cur.kids || []).find(k => same(k.path, n.path) || covers(k.path, n.path));
+        for (const k of cur.kids || []) if (k !== next) tv.sel.push(k.path);
+        cur = next;
+      }
+    } else {
+      tv.sel = tv.sel.filter(s => !covers(n.path, s));   // 下層已勾的會被這一層涵蓋
+      tv.sel.push(n.path);
+    }
+  }
+  renderTree();
+}
+function nodeHtml(n, depth){
+  const self = tv.sel.some(s => same(s, n.path)), inh = tv.sel.some(s => covers(s, n.path));
+  const part = !self && !inh && tv.sel.some(s => covers(n.path, s));
+  let kids = '';
+  if (n.open) {
+    const padL = `style="padding-left:${(depth + 1) * 22 + 36}px"`;
+    if (n.err) kids = `<div class="sub msg bad" ${padL}>打不開：${esc(n.err)}</div>`;
+    else if (n.kids && n.kids.length) kids = `<ul>${n.kids.map(k => nodeHtml(k, depth + 1)).join('')}</ul>`;
+    else if (!n.busy) kids = `<div class="sub" ${padL}>沒有子資料夾</div>`;
+  }
+  return `<li><div class="trow" style="padding-left:${depth * 22 + 8}px">
+    <button class="tw" data-act="tv-open" data-p="${esc(n.path)}" aria-label="${n.open ? '收合' : '展開'} ${esc(n.name)}">${n.busy ? '…' : n.open ? '▾' : '▸'}</button>
+    <label><input type="checkbox" data-tv="${esc(n.path)}" ${self || inh ? 'checked' : ''} ${part ? 'data-ind="1"' : ''}><span>${esc(n.name)}</span></label></div>${kids}</li>`;
+}
+function renderTree(){
+  const el = $('#modal'); if (!tv) { if (!br) { el.hidden = true; el.innerHTML = ''; } return; }
+  const top = el.querySelector('.tree')?.scrollTop || 0;
+  el.hidden = false;
+  el.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="勾選要備份的資料夾">
+    <h3>勾選要備份的資料夾</h3>
+    <p class="note">勾選一個資料夾就是備份它底下的全部。只想備份其中幾個子資料夾，就展開後只勾那幾個。可以跨磁碟勾選。</p>
+    <div class="tree">${tv.loading ? '<div class="sub">讀取磁碟中…</div>' : `<ul>${tv.roots.map(n => nodeHtml(n, 0)).join('')}</ul>`}</div>
+    <div class="row" style="justify-content:space-between">
+      <span class="note grow">已選 ${tv.sel.length} 個位置</span>
+      <button class="btn" data-act="tv-cancel">取消</button>
+      <button class="btn pri" data-act="tv-ok">確定</button>
+    </div></div>`;
+  el.querySelectorAll('[data-ind]').forEach(c => c.indeterminate = true);
+  const t = el.querySelector('.tree'); if (t) t.scrollTop = top;
+}
+
+function renderModal(){
+  const el = $('#modal'); if (!br) { el.hidden = true; el.innerHTML = ''; return; }
+  const src = br.mode === 'source';
+  el.hidden = false;
+  el.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="選擇資料夾">
+    <h3>${src ? '選擇要備份的資料夾' : '選擇目的地資料夾'}</h3>
+    <div class="row"><button class="btn" data-act="br-up" ${br.path ? '' : 'disabled'}>↑ 上一層</button>
+      <input class="path grow" id="br-path" type="text" value="${esc(br.path)}" placeholder="${src ? '本機磁碟（或直接貼上路徑）' : '貼上 \\\\NAS位址\\共用資料夾 後按前往'}" spellcheck="false" aria-label="路徑">
+      <button class="btn" data-act="br-go">前往</button></div>
+    <ul class="dirs">${br.loading ? '<li class="empty" style="padding:10px 12px">讀取中…</li>' :
+      br.err ? `<li class="msg bad" style="padding:10px 12px">打不開這個位置：${esc(br.err)}</li>` :
+      br.entries.length ? br.entries.map((e, i) => `<li><button data-act="br-in" data-i="${i}">${esc(e.name)}</button></li>`).join('') :
+      '<li class="empty" style="padding:10px 12px">這裡沒有子資料夾</li>'}</ul>
+    <div class="row" style="justify-content:space-between">
+      <span class="note grow">${br.path ? '目前位置：' + esc(br.path) : (src ? '點磁碟進去，或進到磁碟根目錄後直接選取來備份整顆。' : 'NAS 位置無法自動列出，請在上方貼上路徑。')}</span>
+      <button class="btn" data-act="br-cancel">取消</button>
+      <button class="btn pri" data-act="br-pick" ${br.path && !br.err && !br.loading ? '' : 'disabled'}>${src ? '加入這個資料夾' : '選這個資料夾'}</button>
+    </div></div>`;
+}
+
+/* ---------- 事件 ---------- */
+function newJob(){
+  const last = cfg.jobs[cfg.jobs.length - 1];
+  const j = { id: 'j' + Date.now().toString(36), name: '新的備份任務', enabled: true, sources: [], dest: last?.dest || '',
+    freq: 'weekly', startDate: todayStr(), monthDay: 1, everyDays: 7, scheduleSince: nowStr(), days: [], time: '00:00', threads: 8, excludeDirs: [], shutdownAfter: false, startWhenAvailable: true };
+  cfg.jobs.push(j); sel = j.id; dirty = true; render();
+}
+const needLive = () => { if (!live) toast('這裡只是預覽。安裝成 App 之後才能使用。'); return live; };
+
+document.addEventListener('click', async ev => {
+  if (pop && !ev.target.closest('#pop') && !ev.target.closest('[data-act="pop"]')) closePop();
+  const b = ev.target.closest('[data-act]'); if (!b) { if (ev.target.id === 'modal' && !nt) { br = null; tv = null; renderModal(); } return; }
+  const act = b.dataset.act, j = job();
+  if (act !== 'del' && armedDelete) { armedDelete = null; }
+  try {
+    switch (act) {
+      case 'sel': sel = b.dataset.id; render(); break;
+      case 'discard': {
+        cfg = saved ? JSON.parse(saved) : { version: 1, notifyAlways: false, jobs: [] };
+        cfg.jobs.forEach(norm);
+        if (!cfg.jobs.some(x => x.id === sel)) sel = cfg.jobs[0]?.id || null;
+        dirty = false; destTest = {}; pop = null; renderPop(); render(); toast('已放棄修改，恢復成上次儲存的設定'); break;
+      }
+      case 'pop': {
+        const k = b.dataset.kind;
+        if (pop?.kind === k) { closePop(); break; }
+        pop = { kind: k };
+        if (k === 'date') { const m = /^(\d{4})-(\d{2})/.exec(j.startDate || '') || /^(\d{4})-(\d{2})/.exec(todayStr()); pop.y = +m[1]; pop.m = +m[2] - 1; }
+        document.querySelectorAll('.pick').forEach(x => x.setAttribute('aria-expanded', String(x === b)));
+        renderPop(); break;
+      }
+      case 'pf': j.freq = b.dataset.v; if (!j.startDate) j.startDate = todayStr(); j.scheduleSince = nowStr(); pop = null; touch(); renderMain(); renderPop(); break;
+      case 'ph': j.time = `${b.dataset.v}:${timeParts(j)[1]}`; j.scheduleSince = nowStr(); touch(); renderMain(); renderPop(); break;
+      case 'pm': j.time = `${timeParts(j)[0]}:${b.dataset.v}`; j.scheduleSince = nowStr(); pop = null; touch(); renderMain(); renderPop(); break;
+      case 'pd': j.startDate = b.dataset.v; j.scheduleSince = nowStr(); pop = null; touch(); renderMain(); renderPop(); break;
+      case 'ptoday': j.startDate = todayStr(); j.scheduleSince = nowStr(); pop = null; touch(); renderMain(); renderPop(); break;
+      case 'pnav': { const d = new Date(pop.y, pop.m + (+b.dataset.d), 1); pop.y = d.getFullYear(); pop.m = d.getMonth(); renderPop(); break; }
+      case 'new': newJob(); break;
+      case 'save': await save(); break;
+      case 'day': { const i = +b.dataset.i; j.days = j.days.includes(i) ? j.days.filter(d => d !== i) : [...j.days, i].sort(); touch(); renderMain(); break; }
+      case 'alldays': j.days = j.days.length === 7 ? [] : [0,1,2,3,4,5,6]; touch(); renderMain(); break;
+      case 'rmsrc': j.sources.splice(+b.dataset.i, 1); touch(); renderSources(); break;
+      case 'addsrc': if (needLive()) await openTree(); break;
+      case 'tv-open': { const n = findNode(b.dataset.p); if (n) await toggleOpen(n); break; }
+      case 'tv-cancel': tv = null; renderModal(); break;
+      case 'tv-ok': j.sources = [...tv.sel].sort((a, c) => a.localeCompare(c)); tv = null; renderModal(); touch(); renderMain(); break;
+      case 'browsedest': if (needLive()) { br = { mode: 'dest', path: '', entries: [] }; await browse(j.dest.trim()); } break;
+      case 'devex': j.excludeDirs = [...new Set([...(j.excludeDirs || []), ...DEV_EXCLUDES])]; touch(); renderMain(); break;
+      case 'testdest': {
+        if (!needLive()) break;
+        const p = j.dest.trim(); if (!p) { toast('先填目的地路徑'); break; }
+        const id = j.id;
+        destTest[id] = { state: 'testing' }; renderDestMsg();
+        destTest[id] = await probeDest(p); renderDestMsg(); break;
+      }
+      case 'nt-open': nt = { token: cfg.telegram?.token || '', chatId: cfg.telegram?.chatId || '', always: !!cfg.notifyAlways }; renderNotify(); break;
+      case 'nt-cancel': nt = null; renderModal(); break;
+      case 'nt-ok': readNotify(); applyNotify(); nt = null; renderModal(); dirty = true; render(); toast('按「儲存並套用排程」後生效'); break;
+      case 'nt-test': {
+        if (!needLive()) break;
+        readNotify();
+        if (!nt.token || !nt.chatId) { renderNotify('請先填 Bot Token 和 Chat ID', 'bad'); break; }
+        applyNotify(); renderNotify('傳送中…');
+        try {
+          // 只把通知設定寫進已儲存的那份設定，不把其他尚未儲存的任務修改一起寫入
+          const o = saved ? JSON.parse(saved) : { version: 1, jobs: [] };
+          o.telegram = cfg.telegram; o.notifyAlways = cfg.notifyAlways; saved = JSON.stringify(o);
+          await D.fs.writeFile(cfgPath, JSON.stringify(o, null, 2), 'utf8'); await engine('TestNotify'); if (nt) renderNotify('已送出，請到 Telegram 確認有沒有收到。', 'ok'); }
+        catch (e) { if (nt) renderNotify('傳送失敗：' + e.message, 'bad'); }
+        renderSide(); break;
+      }
+      case 'copycmd': {
+        const cmd = `cmdkey /add:${destTest[j.id]?.host || 'NAS位址'} /user:${acct || '你的DSM帳號'} /pass`;
+        try { await navigator.clipboard.writeText(cmd); toast('已複製指令，貼到 PowerShell 執行'); } catch { toast(cmd); }
+        break;
+      }
+      case 'savecred': {
+        if (!needLive()) break;
+        const host = destTest[j.id]?.host || '';
+        if (!/^[A-Za-z0-9._-]+$/.test(host)) { toast('目的地的 NAS 位址格式不對'); break; }
+        if (!/^[A-Za-z0-9._@\\-]{1,64}$/.test(acct)) { toast('請先輸入 DSM 帳號（只能用英文、數字和 . _ - @ \\）'); $('#f-acct')?.focus(); break; }
+        // 另開一個看得到的命令視窗讓使用者自己輸入密碼；App 不經手密碼
+        const p = D.childProcess.spawn(`start "NAS login" cmd /c "cmdkey /add:${host} /user:${acct} /pass & echo. & pause"`, [], { shell: true });
+        p.on('error', e => toast('開不了輸入密碼的視窗：' + e.message + '。請改用複製指令。'));
+        toast('已開啟輸入密碼的視窗。完成後回來按「測試連線」。'); break;
+      }
+      case 'run': if (!needLive()) break;
+        if (dirty) { toast('先按「儲存並套用排程」再執行'); break; }
+        await engine('Start', j.id); toast('已開始備份。關掉這個視窗也會繼續跑。'); setTimeout(() => refresh(true).then(schedule), 1500); break;
+      case 'stop': if (!needLive()) break; await engine('Stop', j.id); toast('已要求停止'); setTimeout(() => refresh(true).then(schedule), 1500); break;
+      case 'del':
+        if (armedDelete !== j.id) { armedDelete = j.id; renderMain(); break; }
+        armedDelete = null; cfg.jobs = cfg.jobs.filter(x => x.id !== j.id); sel = cfg.jobs[0]?.id || null; dirty = true;
+        if (live) await save(); else render(); break;
+      case 'log': { const p = base + '\\logs\\' + j.id + '.log';
+        if (await D.fs.exists(p)) await D.shell.openPath(p); else toast('還沒有 log，任務執行過後才會產生'); break; }
+      case 'refresh': await refresh(); schedule(); break;
+      case 'grant': { const r = await D.permissions.request(['full-access']);
+        if (r['full-access'] === 'granted') await start(); else { gate = r['full-access'] === 'denied' ? 'denied' : 'need-permission'; render(); } break; }
+      case 'manage': await D.permissions.manage(); if (await D.permissions.state('full-access') === 'granted') await start(); break;
+      case 'install': { const r = await D.install.request(); if (r === 'installed') toast('安裝中，完成後請從新的 App 圖示開啟'); break; }
+      case 'br-in': await browse(br.entries[+b.dataset.i].path); break;
+      case 'br-up': await browse(parentOf(br.path)); break;
+      case 'br-go': await browse($('#br-path').value.trim().replace(/\//g, '\\')); break;
+      case 'br-cancel': br = null; renderModal(); break;
+      case 'br-pick': {
+        const p = br.path;
+        if (br.mode === 'source') { if (j.sources.some(s => s.toLowerCase() === p.toLowerCase())) { toast('這個資料夾已經在清單裡'); break; } j.sources.push(p); }
+        else { j.dest = p; delete destTest[j.id]; }
+        br = null; renderModal(); touch(); renderMain(); break;
+      }
+    }
+  } catch (e) { toast('操作失敗：' + (e?.message || e)); }
+});
+
+document.addEventListener('input', ev => {
+  const t = ev.target, j = job();
+  if (t.id === 'notifyAlways') { cfg.notifyAlways = t.checked; dirty = true; const bn = $('#dirtyBanner'); if (bn) bn.hidden = false; return; }
+  if (t.id === 'f-acct') { acct = t.value.trim(); return; }
+  if (!j) return;
+  switch (t.id) {
+    case 'f-name': j.name = t.value; break;
+    case 'f-dest': j.dest = t.value.trim().replace(/\//g, '\\'); delete destTest[j.id]; renderSources(); renderDestMsg(); break;
+    case 'f-freq': j.freq = t.value; if (!j.startDate) j.startDate = todayStr(); j.scheduleSince = nowStr(); touch(); renderMain(); return;
+    case 'f-start': j.startDate = t.value; j.scheduleSince = nowStr(); $('#whenLine').textContent = whenText(j); break;
+    case 'f-dom': j.monthDay = Math.max(1, Math.min(31, parseInt(t.value, 10) || 1)); j.scheduleSince = nowStr(); $('#whenLine').textContent = whenText(j); break;
+    case 'f-n': j.everyDays = Math.max(1, Math.min(365, parseInt(t.value, 10) || 1)); j.scheduleSince = nowStr(); $('#whenLine').textContent = whenText(j); break;
+    case 'f-hh': case 'f-mm': j.time = `${$('#f-hh').value}:${$('#f-mm').value}`; j.scheduleSince = nowStr(); $('#whenLine').textContent = whenText(j); break;
+    case 'f-time': j.time = t.value; j.scheduleSince = nowStr(); $('#whenLine').textContent = whenText(j); break;
+    case 'f-enabled': j.enabled = t.checked; j.scheduleSince = nowStr(); $('#whenLine').textContent = whenText(j); break;
+    case 'f-catchup': j.startWhenAvailable = t.checked; break;
+    case 'f-shutdown': j.shutdownAfter = t.checked; break;
+    case 'f-threads': j.threads = Math.max(1, Math.min(64, parseInt(t.value, 10) || 8)); break;
+    case 'f-ex': j.excludeDirs = t.value.split(/[,\n]/).map(s => s.trim()).filter(Boolean); break;
+    default: return;
+  }
+  touch();
+});
+document.addEventListener('change', ev => {
+  const p = ev.target.dataset?.tv; if (!p || !tv) return;
+  const n = findNode(p); if (n) toggleCheck(n);
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape' && pop) { closePop(); return; }
+  if (ev.key === 'Escape' && (br || tv || nt)) { br = null; tv = null; nt = null; renderModal(); }
+  if (ev.key === 'Enter' && ev.target.id === 'br-path') { ev.preventDefault(); browse(ev.target.value.trim().replace(/\//g, '\\')); }
+});
+
+/* ---------- 啟動 ---------- */
+function drawIcon(){
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+  x.fillStyle = '#3d5cb8'; x.beginPath(); x.roundRect(8, 8, 240, 240, 52); x.fill();
+  x.fillStyle = '#ffffff'; x.beginPath(); x.roundRect(52, 138, 152, 66, 12); x.fill();
+  x.fillStyle = '#3d5cb8'; x.beginPath(); x.arc(84, 171, 9, 0, 7); x.fill(); x.fillRect(110, 165, 70, 12);
+  x.strokeStyle = '#ffffff'; x.lineWidth = 18; x.lineCap = 'round'; x.lineJoin = 'round';
+  x.beginPath(); x.moveTo(128, 118); x.lineTo(128, 52); x.moveTo(98, 80); x.lineTo(128, 50); x.lineTo(158, 80); x.stroke();
+  return c.toDataURL('image/png');
+}
+async function start(){
+  const home = await D.os.homedir();
+  base = home + '\\Documents\\NasBackup'; enginePath = base + '\\backup_engine.ps1'; cfgPath = base + '\\config.json';
+  await D.fs.mkdir(base, { recursive: true });
+  const srcText = $('#engine-src').textContent.replace(/^\s*\n/, '').replace(/\r?\n/g, '\r\n');
+  let cur = ''; try { cur = (await D.fs.readFile(enginePath, 'utf8')).replace(/^\uFEFF/, ''); } catch {}
+  const engineChanged = cur !== srcText;
+  if (engineChanged) await D.fs.writeFile(enginePath, '\uFEFF' + srcText, 'utf8');
+  cfg = { version: 1, notifyAlways: false, jobs: [] };
+  try { const o = JSON.parse((await D.fs.readFile(cfgPath, 'utf8')).replace(/^\uFEFF/, '')); if (Array.isArray(o.jobs)) { cfg = o; cfg.jobs.forEach(norm); } }
+  catch (e) { if (!String(e.message).startsWith('ENOENT')) toast('設定檔讀取失敗：' + e.message); }
+  saved = JSON.stringify(cfg);
+  live = true; gate = 'ok'; dirty = false; stat = {}; sel = cfg.jobs[0]?.id || null; render();
+  await refresh(true);
+  // 引擎更新後，排程的啟動方式可能也變了：沒有任務在跑時，自動重新套用一次排程
+  if (engineChanged && cfg.jobs.length && !Object.values(stat).some(s => s.state === 'Running')) {
+    try { takeStatus(await engine('Sync')); render(); } catch (e) { toast('排程更新失敗：' + e.message); }
+  } else if (engineChanged && cfg.jobs.length) {
+    toast('App 已更新。等目前的備份跑完後，按一次「儲存並套用排程」讓新設定生效。');
+  }
+  schedule();
+}
+
+cfg = structuredClone(DEMO); cfg.jobs.forEach(norm); saved = JSON.stringify(cfg); sel = cfg.jobs[0].id; render();
+D = await (window.claude?.use ? window.claude.use('desktop') : null);
+if (D?.fs) {
+  D.app.dock.setIcon(drawIcon()).catch(() => {});
+  D.window.setOptions({ width: 1100, height: 760, minWidth: 780, minHeight: 520 }).catch(() => {});
+  const st = await D.permissions.state('full-access').catch(() => 'unavailable');
+  if (st === 'granted') await start().catch(e => { gate = 'need-permission'; render(); toast('啟動失敗：' + e.message); });
+  else { gate = st === 'denied' ? 'denied' : 'need-permission'; cfg = { version: 1, notifyAlways: false, jobs: [] }; saved = JSON.stringify(cfg); sel = null; render(); }
+} else {
+  gate = 'preview';
+  installable = (await D?.install?.state?.().catch(() => 'unavailable')) === 'available';
+  render();
+}
+document.querySelector('main').addEventListener('scroll', closePop);
+window.addEventListener('scroll', closePop);
+window.addEventListener('resize', closePop);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && live) refresh(true).then(schedule); });
+</script>
