@@ -3,6 +3,7 @@
 param(
     [string]$Action = 'Status',
     [string]$JobId  = '',
+    [int]$Lines     = 80,
     [switch]$Force
 )
 
@@ -14,6 +15,7 @@ $ConfigPath = Join-Path $Root 'config.json'
 $LogDir     = Join-Path $Root 'logs'
 $StatusDir  = Join-Path $Root 'status'
 $TaskPath   = '\NasBackup\'
+$ResumeTask = 'NasBackup-ResumeAtLogon'
 $DayNames   = @('Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday')
 
 function Read-Config {
@@ -31,6 +33,25 @@ function Get-TaskName([string]$id) { return "NasBackup_$id" }
 
 function Assert-JobId([string]$id) {
     if ($id -notmatch '^[A-Za-z0-9_-]+$') { throw "Invalid job id: '$id'" }
+}
+
+# Each running backup holds a named mutex, so a job can never run twice at the same time.
+function Get-LockName([string]$id) { return "Global\NasBackupJob_$id" }
+
+function Test-JobRunning([string]$id) {
+    $m = $null
+    try { $m = [Threading.Mutex]::OpenExisting((Get-LockName $id)); return $true }
+    catch { return $false }
+    finally { if ($m) { $m.Dispose() } }
+}
+
+# 'running' in the status file while nothing holds the lock means the last run was cut short
+# (shutdown, restart, power loss) and never wrote its result.
+function Test-Interrupted([string]$id) {
+    $sf = Join-Path $StatusDir "$id.json"
+    if (-not (Test-Path -LiteralPath $sf)) { return $false }
+    try { return ([string](Get-Content -LiteralPath $sf -Raw -Encoding UTF8 | ConvertFrom-Json).state -eq 'running') }
+    catch { return $false }
 }
 
 function Get-Freq($job) {
@@ -120,6 +141,8 @@ function Sync-Tasks {
     $jobs = Get-Jobs
     $want = @{}
     foreach ($j in $jobs) { $want[(Get-TaskName $j.id)] = $true }
+    $resumeJobs = @($jobs | Where-Object { $_.resumeUnfinished -ne $false })
+    if ($resumeJobs.Count -gt 0) { $want[$ResumeTask] = $true }
 
     $existing = @(Get-ScheduledTask -TaskPath $TaskPath -ErrorAction SilentlyContinue)
     foreach ($t in $existing) {
@@ -169,6 +192,36 @@ function Sync-Tasks {
         }
         Register-ScheduledTask @params | Out-Null
     }
+
+    # One extra task: shortly after sign-in, restart the backups that were cut short.
+    if ($resumeJobs.Count -gt 0) {
+        $me = "$env:USERDOMAIN\$env:USERNAME"
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
+        $trigger.Delay = 'PT1M'
+        $arg = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Action Resume"
+        Register-ScheduledTask -TaskName $ResumeTask -TaskPath $TaskPath -Force `
+            -Action (New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $arg) `
+            -Trigger $trigger `
+            -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew) `
+            -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) | Out-Null
+    }
+}
+
+# Restart every interrupted job through its own task, so status, Stop and the single-run rule keep working.
+function Resume-Jobs {
+    $started = @()
+    foreach ($j in (Get-Jobs)) {
+        if ($j.resumeUnfinished -eq $false) { continue }
+        if ([string]$j.id -notmatch '^[A-Za-z0-9_-]+$') { continue }
+        if (-not (Test-Interrupted $j.id)) { continue }
+        if (Test-JobRunning $j.id) { continue }
+        try {
+            Set-Content -LiteralPath (Join-Path $StatusDir "$($j.id).resume") -Value '1'
+            Start-ScheduledTask -TaskPath $TaskPath -TaskName (Get-TaskName $j.id)
+            $started += [string]$j.id
+        } catch {}
+    }
+    return @($started)
 }
 
 function Get-Status {
@@ -235,6 +288,15 @@ function Get-TargetPath([string]$Source, [string]$Dest) {
 
 function Invoke-Backup([string]$id, [bool]$forced) {
     Assert-JobId $id
+    $mutex = New-Object Threading.Mutex($false, (Get-LockName $id))
+    $got = $false
+    try { $got = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $got = $true }
+    if (-not $got) { $mutex.Dispose(); return 'busy' }
+    try { return (Invoke-BackupLocked $id $forced) }
+    finally { try { $mutex.ReleaseMutex() } catch {}; $mutex.Dispose() }
+}
+
+function Invoke-BackupLocked([string]$id, [bool]$forced) {
     $cfg = Read-Config
     $job = Get-Jobs | Where-Object { $_.id -eq $id } | Select-Object -First 1
     if (-not $job) { throw "Job not found: $id" }
@@ -242,7 +304,14 @@ function Invoke-Backup([string]$id, [bool]$forced) {
     # "Run now" from the app leaves a flag file, which skips the due check once.
     $flag = Join-Path $StatusDir "$id.force"
     if (Test-Path -LiteralPath $flag) { $forced = $true; Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue }
-    if ((-not $forced) -and (-not (Test-Due $job))) { return 'skipped' }
+    # The sign-in task leaves a resume flag. It only counts while the last run is still unfinished.
+    $resumed = $false
+    $rflag = Join-Path $StatusDir "$id.resume"
+    if (Test-Path -LiteralPath $rflag) {
+        Remove-Item -LiteralPath $rflag -Force -ErrorAction SilentlyContinue
+        $resumed = (Test-Interrupted $id)
+    }
+    if ((-not $forced) -and (-not $resumed) -and (-not (Test-Due $job))) { return 'skipped' }
 
     foreach ($d in @($LogDir, $StatusDir)) {
         if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
@@ -253,12 +322,18 @@ function Invoke-Backup([string]$id, [bool]$forced) {
     $problems   = New-Object System.Collections.Generic.List[string]
     $results    = @()
 
-    ([ordered]@{ state = 'running'; start = $start.ToString('yyyy-MM-ddTHH:mm:ss') } | ConvertTo-Json) |
+    ([ordered]@{ state = 'running'; start = $start.ToString('yyyy-MM-ddTHH:mm:ss'); resumed = $resumed } | ConvertTo-Json) |
         Set-Content -LiteralPath $statusFile -Encoding UTF8
 
     $threads = 8
     if ($job.threads) { $threads = [Math]::Max(1, [Math]::Min(128, [int]$job.threads)) }
     $dest = ([string]$job.dest).TrimEnd('\')
+
+    # Right after sign-in the network may not be up yet: give the NAS a few minutes to appear.
+    if ($resumed) {
+        $deadline = (Get-Date).AddMinutes(5)
+        while ((-not (Test-Path -LiteralPath $dest)) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Seconds 15 }
+    }
 
     if (-not (Test-Path -LiteralPath $dest)) {
         try { New-Item -ItemType Directory -Path $dest -Force | Out-Null } catch {}
@@ -310,6 +385,7 @@ function Invoke-Backup([string]$id, [bool]$forced) {
     ([ordered]@{
         state    = 'done'
         ok       = $ok
+        resumed  = $resumed
         start    = $start.ToString('yyyy-MM-ddTHH:mm:ss')
         end      = $end.ToString('yyyy-MM-ddTHH:mm:ss')
         problems = @($problems)
@@ -325,7 +401,8 @@ function Invoke-Backup([string]$id, [bool]$forced) {
         Send-Telegram ("$head`nJob: $($job.name)`nDest: $dest`nTime: $start -> $end`n`n== Problems ==`n$probText`n`n== Log ==`n$tail")
     }
 
-    if ($job.shutdownAfter) { & shutdown.exe /s /t 60 /c "NAS backup '$($job.name)' finished. Run 'shutdown /a' to cancel." | Out-Null }
+    # A resumed run starts when the user has just signed in, so it never shuts the PC down.
+    if ($job.shutdownAfter -and (-not $resumed)) { & shutdown.exe /s /t 60 /c "NAS backup '$($job.name)' finished. Run 'shutdown /a' to cancel." | Out-Null }
     return 'done'
 }
 
@@ -335,8 +412,28 @@ try {
         'Run'    { $outcome = Invoke-Backup $JobId ([bool]$Force); $result = @{ ok = $true; outcome = "$outcome" } }
         'Sync'   { Sync-Tasks; $result = Get-Status }
         'Status' { $result = Get-Status }
+        'Log'    { Assert-JobId $JobId
+                   # Read-only: the end of the job's robocopy log, plus its most recent error lines.
+                   $log = Join-Path $LogDir "$JobId.log"
+                   $tail = ''; $errs = ''
+                   if (Test-Path -LiteralPath $log) {
+                       $n = [Math]::Max(20, [Math]::Min(300, $Lines))
+                       $recent = @(Get-Content -LiteralPath $log -Tail 4000 -Encoding Default)
+                       $tail = (@($recent | Select-Object -Last $n) -join "`n")
+                       $found = New-Object System.Collections.Generic.List[string]
+                       for ($i = 0; $i -lt $recent.Count; $i++) {
+                           if ($recent[$i] -match '\s\d+\s+\(0x[0-9A-Fa-f]{8}\)') {
+                               $found.Add($recent[$i])
+                               if ($i + 1 -lt $recent.Count) { $found.Add($recent[$i + 1]) }
+                           }
+                       }
+                       $errs = (@($found | Select-Object -Last 60) -join "`n")
+                   }
+                   $result = @{ ok = $true; exists = (Test-Path -LiteralPath $log); tail = $tail; errors = $errs } }
         'TestNotify' { Send-Telegram "NAS backup: test message from $env:COMPUTERNAME. Notifications are working." -Strict; $result = @{ ok = $true } }
+        'Resume' { $result = @{ ok = $true; resumed = @(Resume-Jobs) } }
         'Start'  { Assert-JobId $JobId
+                   if (Test-JobRunning $JobId) { throw 'This job is already running.' }
                    if (-not (Test-Path -LiteralPath $StatusDir)) { New-Item -ItemType Directory -Path $StatusDir -Force | Out-Null }
                    Set-Content -LiteralPath (Join-Path $StatusDir "$JobId.force") -Value '1'
                    Start-ScheduledTask -TaskPath $TaskPath -TaskName (Get-TaskName $JobId); $result = @{ ok = $true } }
