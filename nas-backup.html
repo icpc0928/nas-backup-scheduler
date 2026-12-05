@@ -649,6 +649,23 @@ const DEMO = { version: 1, notifyAlways: false, jobs: [
 
 /* ---------- 路徑工具 ---------- */
 const join = (a, n) => (a.endsWith('\\') ? a : a + '\\') + n;
+
+// Sub-folder names of a folder, sorted. OneDrive (and other cloud-synced folders) are reparse points,
+// so readdir reports them as links, not directories. Keep a link only when it resolves to itself:
+// legacy junctions like "My Documents" or "Application Data" point elsewhere and stay hidden.
+async function listDirs(path){
+  const es = await D.fs.readdir(path);
+  const norm = p => p.replace(/\\+$/, '').toLowerCase();
+  const keep = await Promise.all(es.map(async e => {
+    if (HIDE.has(e.name)) return false;
+    if (e.isDirectory) return true;
+    if (!e.isSymbolicLink) return false;
+    const p = join(path, e.name);
+    try { return (await D.fs.stat(p)).isDirectory && norm(await D.fs.realpath(p)) === norm(p); }
+    catch { return false; }
+  }));
+  return es.filter((_, i) => keep[i]).map(e => e.name).sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+}
 function parentOf(p){
   if (/^[A-Za-z]:\\?$/.test(p)) return '';
   if (/^\\\\[^\\]+\\[^\\]+\\?$/.test(p)) return '';
@@ -926,9 +943,7 @@ async function browse(path){
       const ok = await Promise.all(letters.map(l => D.fs.exists(l + ':\\').catch(() => false)));
       br.entries = letters.filter((_, i) => ok[i]).map(l => ({ name: l + ':\\', path: l + ':\\' }));
     } else {
-      const es = await D.fs.readdir(path);
-      br.entries = es.filter(e => e.isDirectory && !HIDE.has(e.name)).map(e => e.name)
-        .sort((a, b) => a.localeCompare(b, 'zh-Hant')).map(n => ({ name: n, path: join(path, n) }));
+      br.entries = (await listDirs(path)).map(n => ({ name: n, path: join(path, n) }));
     }
   } catch (e) { br.entries = []; br.err = e.message; }
   br.loading = false; renderModal();
@@ -1114,9 +1129,7 @@ async function loadKids(n){
   if (n.kids) return;
   n.busy = true; renderTree();
   try {
-    const es = await D.fs.readdir(n.path);
-    n.kids = es.filter(e => e.isDirectory && !HIDE.has(e.name)).map(e => e.name)
-      .sort((a, b) => a.localeCompare(b, 'zh-Hant')).map(nm => mk(nm, join(n.path, nm)));
+    n.kids = (await listDirs(n.path)).map(nm => mk(nm, join(n.path, nm)));
   } catch (e) { n.kids = []; n.err = e.message; }
   n.busy = false;
 }
