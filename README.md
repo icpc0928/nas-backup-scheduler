@@ -2,7 +2,7 @@
 
 在 Windows 上把指定的資料夾定期備份到 NAS 的小工具。用畫面勾選要備份的資料夾、設定排程，實際的複製由 Windows 內建的 `robocopy` 和工作排程器完成，平常不會常駐佔用資源。
 
-介面是一個安裝在 Claude 桌面版裡的 App（Artifact 的「Install as app」功能），備份引擎是一支 PowerShell 腳本。
+介面有兩種裝法：安裝在 Claude 桌面版裡的 App（Artifact 的「Install as app」功能），或不需要 Claude 的 Windows 安裝檔。兩者是同一個頁面 `nas-backup.html`，備份引擎都是同一支 PowerShell 腳本，設定檔也共用。
 
 ## 功能
 
@@ -20,20 +20,43 @@
 ## 需求
 
 - Windows 10 或 11
-- Claude 桌面版，且帳號可使用「Install as app」（目前為 beta 功能）
 - 一台開啟 SMB 檔案分享的 NAS，以及一個有讀寫權限的帳號
+- 用 Claude App 版時：Claude 桌面版，且帳號可使用「Install as app」（目前為 beta 功能）
+- 用安裝檔版時：不需要其他軟體。想用 Claude 診斷才需要裝好並登入 [Claude Code](https://claude.com/claude-code)
 
 ## 安裝
 
+### Windows 安裝檔（不需要 Claude）
+
+1. 到 GitHub 的 Releases 下載 `NAS-Backup-Setup-<版本>.exe`，或照下方「自己打包安裝檔」產生。
+2. 執行安裝檔。安裝檔沒有程式碼簽章，Windows 可能跳出「Windows 已保護您的電腦」，按「其他資訊」→「仍要執行」。
+3. 從桌面或開始功能表開啟「NAS 備份排程」。
+
+不需要系統管理員權限，裝在目前使用者底下。和 Claude App 版共用 `文件\NasBackup` 的設定，兩邊可以同時裝，看到的是同一組任務。
+
+#### 自己打包安裝檔
+
+需要 Node.js 20 以上。
+
+```powershell
+cd desktop
+npm install
+npm run dist
+```
+
+安裝檔會產生在 `desktop\dist\`。`npm start` 可以不打包直接開啟 App。打包時會把 repo 根目錄的 `nas-backup.html` 包進去，所以改頁面只要改那一個檔案。
+
+### Claude App 版
+
 這個 App 需要「完整電腦存取」權限才能讀取資料夾、執行備份和建立排程。Claude 只允許對**你自己帳號建立的 App** 開啟這個權限，所以安裝方式分兩種。
 
-### 在自己的另一台電腦上安裝
+#### 在自己的另一台電腦上安裝
 
 用同一個 Claude 帳號登入那台電腦的 Claude 桌面版，在側邊欄的 Artifacts 清單找到「NAS 備份排程」，開啟後從 Share 選單選「Install as app」。
 
 設定檔存在各台電腦本機，所以每台電腦可以有自己的任務和不同的 NAS。
 
-### 其他人安裝
+#### 其他人安裝
 
 別人不能直接安裝你分享的連結（會拿不到完整電腦存取權限），需要用自己的 Claude 帳號發佈一份：
 
@@ -66,6 +89,15 @@
 - 也可以在任務的「執行狀態」按「請 Claude 分析這次的問題」，或直接輸入問題。
 - Claude 能用的只有三個唯讀工具：列出任務與最近的執行結果、讀取某個任務的 log、測試某個任務的目的地連線。
 - 每次提問會用到你自己的 Claude 用量，每次開啟 App 後第一次使用時 Claude 會先徵求同意。任務設定和 log 內容會傳給 Claude；Telegram Token 不會。
+
+### 安裝檔版的 Claude 診斷
+
+安裝檔版透過這台電腦上的 Claude Code 回答，用的是 Claude Code 本機的登入、訂閱方案和模型設定。
+
+- 這台電腦沒裝 Claude Code 時，「Claude 診斷」按鈕不會出現，其他功能不受影響。
+- 裝了但還沒登入時，面板會提示先在終端機執行 `claude` 完成登入。
+- 每次提問時，App 會把設定和執行結果複製到一個暫存資料夾，Claude Code 只能讀那個資料夾裡的檔案，答完就刪除。複製時會拿掉 Telegram 設定，log 只取每個檔最後 1 MB。
+- Claude Code 只開放讀檔工具（Read、Grep、Glob），不載入 MCP 伺服器，也不留對話紀錄。它不能執行指令，所以不能幫你測試連線，需要時會請你按「測試連線」。
 
 ### 在 Claude Code 裡診斷
 
@@ -127,7 +159,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\backup_engine.ps1 -Action 
 
 1. 在 App 裡刪除所有任務（會一併移除排程），或在工作排程器刪除 `\NasBackup\` 資料夾。
 2. 刪除 `文件\NasBackup` 資料夾。
-3. 在 Claude 桌面版移除已安裝的 App。
+3. 在 Claude 桌面版移除已安裝的 App；安裝檔版從 Windows「設定 → 應用程式」解除安裝「NAS 備份排程」。
 
 NAS 上已備份的檔案不會被動到。
 

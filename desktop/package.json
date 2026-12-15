@@ -1,0 +1,47 @@
+{
+  "name": "nas-backup-scheduler",
+  "productName": "NAS 備份排程",
+  "version": "1.0.0",
+  "description": "把指定的資料夾定期備份到 NAS 的 Windows 小工具",
+  "main": "main.js",
+  "author": "icpc0928",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "page": "node scripts/build-page.js",
+    "icon": "electron scripts/make-icon.js",
+    "start": "npm run page && electron .",
+    "dist": "npm run page && electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.icpc0928.nasbackup",
+    "productName": "NAS 備份排程",
+    "artifactName": "NAS-Backup-Setup-${version}.${ext}",
+    "files": [
+      "main.js",
+      "preload.js",
+      "claude-cli.js",
+      "app/**"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "NAS 備份排程"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}
