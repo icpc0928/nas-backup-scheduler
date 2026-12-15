@@ -3,6 +3,7 @@
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
 <style>
 /* 版面：左欄任務清單 + 右欄單一任務編輯器；窄螢幕時上下堆疊 */
+[hidden]{display:none !important} /* 讓 hidden 屬性蓋過 .banner 等元件的 display */
 :root{
   --bg:#f5f5f7; --panel:#ffffff; --sunk:#ebebef; --line:#d6d6dc;
   --fg:#1d1d22; --muted:#63636e; --accent:#3d5cb8; --accent-fg:#ffffff; --accent-soft:#e1e7f8;
@@ -1011,6 +1012,8 @@ const AI_ERR = {
   sampling_disabled: '這個帳號目前不能在 App 裡使用 Claude。', rate_limited: 'Claude 目前用量已滿或太頻繁，請晚一點再試。',
   session_expired: '登入已過期，請在 Claude 桌面版重新登入。', refused: 'Claude 拒絕回答這個內容，請換個問法。',
   empty_completion: 'Claude 沒有產生回答，請把問題講得更具體再試一次。', prompt_too_large: '內容太長，請按「清除對話」後再問。',
+  // 獨立版(Windows 安裝檔)透過這台電腦的 Claude Code 回答時才會出現
+  cli_login: '這台電腦的 Claude Code 還沒登入。請開終端機執行 claude 完成登入後再試一次。',
 };
 function aiStatusNote(){ const el = $('#ai-live'); if (el && el.dataset.wait) el.textContent = '思考中…（可能需要一分鐘）'; }
 async function aiAsk(content, label){
@@ -1026,7 +1029,8 @@ async function aiAsk(content, label){
     ai.turns.push({ role: 'assistant', content: r.text + (r.truncated ? '\n\n（回答太長被截斷了，可以請它接著說。）' : '') });
   } catch (e) {
     if (e?.text) ai.turns.push({ role: 'assistant', content: e.text + '\n\n（回答中斷）' });
-    if (e?.code !== 'cancelled') ai.err = AI_ERR[e?.code] || '連不到 Claude，請稍後再試一次。';
+    if (e?.code === 'cli_error') ai.err = 'Claude Code 執行失敗：' + cut(e.message, 200);
+    else if (e?.code !== 'cancelled') ai.err = AI_ERR[e?.code] || '連不到 Claude，請稍後再試一次。';
     if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled'].includes(e?.code)) S = null;
   }
   ai.busy = false; ai.ctl = null; renderAI(); renderSide(); renderResult();
